@@ -21,12 +21,21 @@ dependencies {
 	compileOnly 'org.projectlombok:lombok:1.18.30'
 	annotationProcessor 'org.projectlombok:lombok:1.18.30'
 
+	// Database - use compileOnly to avoid conflicts with RuneLite's classloader
+	compileOnly 'org.xerial:sqlite-jdbc:3.45.0.0'
+	
+	// JSON parsing - Gson is provided by RuneLite client
+	compileOnly 'com.google.code.gson:gson:2.10.1'
+	
+	// Utilities - Guava is provided by RuneLite client
+	compileOnly 'com.google.guava:guava:32.1.3-jre'
+
 	testImplementation 'junit:junit:4.12'
 	testImplementation group: 'net.runelite', name:'client', version: runeLiteVersion
 	testImplementation group: 'net.runelite', name:'jshell', version: runeLiteVersion
 }
 
-group = 'com.example'
+group = 'com.getradingassistant'
 version = '1.0-SNAPSHOT'
 
 tasks.withType(JavaCompile).configureEach {
@@ -35,27 +44,40 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 tasks.register('shadowJar', Jar) {
-	dependsOn configurations.testRuntimeClasspath
+	dependsOn build
 	manifest {
-		attributes('Main-Class': 'com.example.ExamplePluginTest', 'Multi-Release': true)
+		attributes 'RuneLite-Plugin-Name': 'GE Trading Assistant'
 	}
 
 	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+	
+	// Only include the plugin's own compiled classes
 	from sourceSets.main.output
-	from sourceSets.test.output
-	from {
-		configurations.testRuntimeClasspath.collect { file ->
-			file.isDirectory() ? file : zipTree(file)
-		}
-	}
-
+	
+	// Exclude all problematic metadata that causes classloader conflicts
 	exclude 'META-INF/INDEX.LIST'
 	exclude 'META-INF/*.SF'
 	exclude 'META-INF/*.DSA'
 	exclude 'META-INF/*.RSA'
+	exclude 'META-INF/versions/**'
 	exclude '**/module-info.class'
 
 	group = BasePlugin.BUILD_GROUP
-	archiveClassifier.set('shadow')
-	archiveFileName.set("${rootProject.name}-${project.version}-all.jar")
+	archiveClassifier.set('')
+	archiveFileName.set("${rootProject.name}-${project.version}.jar")
+}
+
+tasks.register('runeLite', JavaExec) {
+	group = 'runelite'
+	description = 'Run RuneLite client with your plugin'
+	
+	dependsOn build
+	
+	// Include both the plugin classes and RuneLite's runtime dependencies
+	classpath = sourceSets.main.output + configurations.testRuntimeClasspath
+	mainClass.set('net.runelite.client.RuneLite')
+	
+	args '--developer-mode', '--debug'
+	
+	jvmArgs '-ea'
 }
