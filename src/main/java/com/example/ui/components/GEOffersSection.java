@@ -50,7 +50,8 @@ public class GEOffersSection extends JPanel {
      */
     public void refresh() {
         try {
-            List<GEOffer> offers = offerTrackingService.getCurrentOffers();
+            // Use cached offers to avoid client thread requirement
+            List<GEOffer> offers = offerTrackingService.getCachedOffers();
             
             if (offers.isEmpty()) {
                 showEmptyState();

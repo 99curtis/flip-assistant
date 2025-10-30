@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class PriceUpdateHandler {
     
     private static final int PRICE_UPDATE_INTERVAL_TICKS = 50; // Every 30 seconds (600ms * 50 = 30s)
-    private static final int SIGNAL_REFRESH_INTERVAL_TICKS = 100; // Every 60 seconds
+    private static final int SIGNAL_REFRESH_INTERVAL_TICKS = 500; // Every 5 minutes (600ms * 500 = 300s)
     private static final long PRICE_CHANGE_THRESHOLD_PERCENT = 2; // Re-evaluate if price changes >2%
     
     private final PositionManagerService positionManager;

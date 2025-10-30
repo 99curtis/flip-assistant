@@ -34,6 +34,12 @@ public class GEOfferTrackingService {
     // Track when offers were placed
     private final Map<String, Instant> offerPlacementTimes = new ConcurrentHashMap<>();
     
+    // Cache of active offer item IDs (thread-safe)
+    private final java.util.Set<Integer> activeOfferItemIds = ConcurrentHashMap.newKeySet();
+    
+    // Cache of active offers (thread-safe, updated on client thread)
+    private final List<GEOffer> cachedOffers = new java.util.concurrent.CopyOnWriteArrayList<>();
+    
     // Configuration for quick flips
     private static final double PRICE_ADJUSTMENT_THRESHOLD = 0.02; // 2% difference triggers adjustment
     
@@ -49,6 +55,7 @@ public class GEOfferTrackingService {
     
     /**
      * Get all current active GE offers
+     * MUST be called from client thread (uses ItemManager)
      */
     public List<GEOffer> getCurrentOffers() {
         List<GEOffer> offers = new ArrayList<>();
@@ -56,6 +63,10 @@ public class GEOfferTrackingService {
         if (client.getGameState() != net.runelite.api.GameState.LOGGED_IN) {
             return offers;
         }
+        
+        // Clear and rebuild the cache
+        activeOfferItemIds.clear();
+        cachedOffers.clear();
         
         // Get GE offers from client (slots 0-7)
         for (int slot = 0; slot < 8; slot++) {
@@ -71,13 +82,33 @@ public class GEOfferTrackingService {
                 continue;
             }
             
+            // Add to cache
+            activeOfferItemIds.add(offer.getItemId());
+            
             GEOffer geOffer = createGEOffer(offer, slot);
             if (geOffer != null) {
                 offers.add(geOffer);
+                cachedOffers.add(geOffer);
             }
         }
         
         return offers;
+    }
+    
+    /**
+     * Get cached active offers (thread-safe, does not require client thread)
+     * Returns the last cached snapshot of offers
+     */
+    public List<GEOffer> getCachedOffers() {
+        return new ArrayList<>(cachedOffers);
+    }
+    
+    /**
+     * Get cached set of active offer item IDs (thread-safe)
+     * This can be called from any thread without causing client thread assertions
+     */
+    public java.util.Set<Integer> getActiveOfferItemIds() {
+        return new java.util.HashSet<>(activeOfferItemIds);
     }
     
     /**

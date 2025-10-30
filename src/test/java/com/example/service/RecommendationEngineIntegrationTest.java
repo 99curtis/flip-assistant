@@ -64,11 +64,15 @@ public class RecommendationEngineIntegrationTest {
         gePriceService.initialize();
         System.out.println("Services initialized\n");
         
+        // Create simple GEOfferTrackingService stub
+        GEOfferTrackingService offerTracking = new GEOfferTrackingService(null, null, null, mockConfig);
+        
         recommendationEngine = new RecommendationEngine(
                 tradingSignalService,
                 riskCalculator,
                 gePriceService,
-                mockConfig
+                mockConfig,
+                offerTracking
         );
     }
     

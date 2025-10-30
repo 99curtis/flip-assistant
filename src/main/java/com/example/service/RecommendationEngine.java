@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 
 /**
  * Ranks and filters trading opportunities based on multiple criteria
+ * Updated with recency and volume feasibility scoring for quick flips
  */
 @Slf4j
 @Singleton
@@ -27,23 +28,28 @@ public class RecommendationEngine {
     private final RiskCalculator riskCalculator;
     private final GEPriceService gePriceService;
     private final GETradingAssistantConfig config;
+    private final GEOfferTrackingService offerTrackingService;
     
-    // Ranking weights
-    private static final double CONFIDENCE_WEIGHT = 0.35;
-    private static final double PROFIT_WEIGHT = 0.30;
-    private static final double RISK_REWARD_WEIGHT = 0.20;
-    private static final double URGENCY_WEIGHT = 0.15;
+    // Ranking weights - Updated to include recency and volume
+    private static final double CONFIDENCE_WEIGHT = 0.30;    // Reduced from 0.35
+    private static final double PROFIT_WEIGHT = 0.25;         // Reduced from 0.30
+    private static final double RISK_REWARD_WEIGHT = 0.15;    // Reduced from 0.20
+    private static final double URGENCY_WEIGHT = 0.10;        // Reduced from 0.15
+    private static final double RECENCY_WEIGHT = 0.15;        // NEW: How recently traded
+    private static final double VOLUME_WEIGHT = 0.05;         // NEW: Volume feasibility
     
     @Inject
     public RecommendationEngine(
             TradingSignalService tradingSignalService,
             RiskCalculator riskCalculator,
             GEPriceService gePriceService,
-            GETradingAssistantConfig config) {
+            GETradingAssistantConfig config,
+            GEOfferTrackingService offerTrackingService) {
         this.tradingSignalService = tradingSignalService;
         this.riskCalculator = riskCalculator;
         this.gePriceService = gePriceService;
         this.config = config;
+        this.offerTrackingService = offerTrackingService;
     }
     
     /**
@@ -77,8 +83,14 @@ public class RecommendationEngine {
         // Filter by risk profile
         recommendations = filterByRiskProfile(recommendations, riskProfile);
         
+        // Filter by minimum expected profit (if configured)
+        recommendations = filterByMinimumProfit(recommendations);
+        
         // Filter by capital requirements
         recommendations = filterByCapital(recommendations, availableCapital);
+        
+        // Filter out items with active GE offers
+        recommendations = filterByActiveOffers(recommendations);
         
         // Calculate rankings
         recommendations = calculateRankings(recommendations);
@@ -112,7 +124,8 @@ public class RecommendationEngine {
         List<TradingRecommendation> recommendations = 
                 generateRecommendations(marketData, 1, availableCapital, riskProfile);
         
-        return recommendations.isEmpty() ? Optional.empty() : Optional.of(recommendations.get(0));
+        return recommendations.isEmpty() ? 
+                Optional.empty() : Optional.of(recommendations.get(0));
     }
     
     /**
@@ -189,32 +202,34 @@ public class RecommendationEngine {
      * Create a recommendation from a trading signal
      */
     private TradingRecommendation createRecommendation(TradingSignal signal, long availableCapital) {
+        // Calculate risk-reward ratio
+        double riskRewardRatio = calculateRiskRewardRatio(signal);
+        
+        // Get market data for enhanced risk calculation
+        ItemMarketData marketData = gePriceService.getLatestPrice(signal.getItemId());
+        
+        // Calculate enhanced risk score if market data is available
+        int enhancedRiskScore;
+        if (marketData != null && marketData.getMomentum() != null) {
+            double riskScoreDouble = riskCalculator.calculateRiskScore(marketData, marketData.getMomentum());
+            enhancedRiskScore = (int) riskScoreDouble;
+        } else {
+            // Fall back to signal's risk score if market data unavailable
+            enhancedRiskScore = signal.getRiskScore();
+        }
+        
         // Calculate capital required
         long capitalRequired = (long) signal.getRecommendedBuyPrice() * signal.getRecommendedQuantity();
         
-        // Use RiskCalculator to get a more accurate risk assessment
-        ItemMarketData marketData = gePriceService.fetchItemPrice(signal.getItemId());
-        int enhancedRiskScore = signal.getRiskScore();
-        
-        if (marketData != null && marketData.getMomentum() != null) {
-            // Use the risk calculator to enhance the risk score with current market data
-            double calculatedRisk = riskCalculator.calculateRiskScore(marketData, marketData.getMomentum());
-            enhancedRiskScore = (int) calculatedRisk;
-            log.debug("Enhanced risk score for {}: {} -> {}", signal.getItemName(), signal.getRiskScore(), enhancedRiskScore);
-        }
-        
-        // Calculate risk-reward ratio from signal data
-        double riskRewardRatio = calculateRiskRewardRatio(signal);
-        
-        // Calculate time window
-        long timeWindowSeconds = signal.getValidUntil().getEpochSecond() - Instant.now().getEpochSecond();
-        String timeWindow = formatTimeWindow(timeWindowSeconds);
-        
-        // Determine if executable based on capital
+        // Check if executable with available capital
         boolean executable = capitalRequired <= availableCapital;
         
-        // Get volume and GE limit from market data
-        long dailyVolume = marketData != null ? marketData.getVolume() : 0;
+        // Calculate time window
+        long timeWindow = signal.getValidUntil().getEpochSecond() - Instant.now().getEpochSecond();
+        String timeWindowStr = formatTimeWindow(timeWindow);
+        
+        // Get market data for volume and limits (reuse from above)
+        int dailyVolume = marketData != null ? (int) marketData.getVolume() : 0;
         int geLimit = marketData != null ? marketData.getGeLimit() : 0;
         Instant lastBuyTime = marketData != null ? marketData.getLastBuyTime() : Instant.now();
         Instant lastSellTime = marketData != null ? marketData.getLastSellTime() : Instant.now();
@@ -243,7 +258,7 @@ public class RecommendationEngine {
                 .reasoning(signal.getReasoning())
                 .actionItems(signal.getActionItems())
                 .validUntil(signal.getValidUntil())
-                .timeWindow(timeWindow)
+                .timeWindow(timeWindowStr)
                 .rank(0)  // Will be set after ranking
                 .rankingScore(0.0)  // Will be calculated
                 .build();
@@ -261,27 +276,35 @@ public class RecommendationEngine {
     }
     
     /**
-     * Calculate ranking score (0-100)
+     * Calculate ranking score (0-100) with recency and volume factors
+     * Updated formula to prioritize actively trading items
      */
     private double calculateRankingScore(TradingRecommendation recommendation) {
-        // Confidence component (0-35 points)
+        // Confidence component (0-30 points)
         double confidenceScore = (recommendation.getConfidenceScore() / 100.0) * (CONFIDENCE_WEIGHT * 100);
         
-        // Profit component (0-30 points)
+        // Profit component (0-25 points)
         // Cap at 50% profit for scoring purposes
         double profitPercent = Math.min(recommendation.getExpectedProfitPercent(), 50.0);
         double profitScore = (profitPercent / 50.0) * (PROFIT_WEIGHT * 100);
         
-        // Risk-reward component (0-20 points)
+        // Risk-reward component (0-15 points)
         // Cap at 5.0 ratio for scoring purposes
         double riskReward = Math.min(recommendation.getRiskRewardRatio(), 5.0);
         double riskRewardScore = (riskReward / 5.0) * (RISK_REWARD_WEIGHT * 100);
         
-        // Urgency component (0-15 points)
+        // Urgency component (0-10 points)
         double urgencyScore = calculateUrgencyScore(recommendation) * (URGENCY_WEIGHT * 100);
         
+        // NEW: Recency component (0-15 points)
+        double recencyScore = calculateRecencyScore(recommendation) * (RECENCY_WEIGHT * 100);
+        
+        // NEW: Volume feasibility component (0-5 points)
+        double volumeScore = calculateVolumeScore(recommendation) * (VOLUME_WEIGHT * 100);
+        
         // Total score (0-100)
-        double totalScore = confidenceScore + profitScore + riskRewardScore + urgencyScore;
+        double totalScore = confidenceScore + profitScore + riskRewardScore + 
+                            urgencyScore + recencyScore + volumeScore;
         
         // Penalty for high risk
         if (recommendation.getRiskLevel() == RiskLevel.HIGH) {
@@ -294,6 +317,112 @@ public class RecommendationEngine {
         }
         
         return Math.min(totalScore, 100.0);  // Cap at 100
+    }
+    
+    /**
+     * Calculate recency score (0-1) based on how recently the item was traded
+     * Items traded more recently = better for quick flips
+     */
+    private double calculateRecencyScore(TradingRecommendation recommendation) {
+        Instant now = Instant.now();
+        
+        // Get the most recent time (either buy or sell)
+        Instant lastBuyTime = recommendation.getLastBuyTime();
+        Instant lastSellTime = recommendation.getLastSellTime();
+        
+        // Handle null cases (default to very old if not available)
+        if (lastBuyTime == null && lastSellTime == null) {
+            return 0.1;  // Low score for items with no recent trading data
+        }
+        
+        Instant mostRecentTime = lastBuyTime;
+        if (lastSellTime != null) {
+            if (mostRecentTime == null || lastSellTime.isAfter(mostRecentTime)) {
+                mostRecentTime = lastSellTime;
+            }
+        }
+        
+        // Handle case where mostRecentTime is still null
+        if (mostRecentTime == null) {
+            return 0.1;  // Low score for items with no recent trading data
+        }
+        
+        // Calculate time since last trade in seconds
+        long secondsSinceLastTrade = now.getEpochSecond() - mostRecentTime.getEpochSecond();
+        
+        // Scoring based on recency (exponential decay)
+        if (secondsSinceLastTrade < 300) {  // < 5 minutes
+            return 1.0;  // Excellent - very actively trading
+        } else if (secondsSinceLastTrade < 600) {  // < 10 minutes
+            return 0.95;
+        } else if (secondsSinceLastTrade < 1800) {  // < 30 minutes
+            return 0.85;
+        } else if (secondsSinceLastTrade < 3600) {  // < 1 hour
+            return 0.70;
+        } else if (secondsSinceLastTrade < 7200) {  // < 2 hours
+            return 0.50;
+        } else if (secondsSinceLastTrade < 14400) {  // < 4 hours
+            return 0.30;
+        } else if (secondsSinceLastTrade < 28800) {  // < 8 hours
+            return 0.15;
+        } else {
+            return 0.05;  // Very stale - not good for quick flips
+        }
+    }
+    
+    /**
+     * Calculate volume feasibility score (0-1) based on daily volume vs GE limit
+     * Higher volume relative to limit = easier to buy/sell quickly
+     */
+    private double calculateVolumeScore(TradingRecommendation recommendation) {
+        long dailyVolume = recommendation.getDailyVolume();
+        int geLimit = recommendation.getGeLimit();
+        int recommendedQuantity = recommendation.getQuantity();
+        
+        // Handle edge cases
+        if (geLimit <= 0) {
+            return 0.5;  // Unknown limit - neutral score
+        }
+        
+        if (dailyVolume <= 0) {
+            return 0.3;  // Unknown volume - slightly pessimistic score
+        }
+        
+        // Calculate how much of the GE limit we're trying to buy
+        double limitUtilization = (double) recommendedQuantity / geLimit;
+        
+        // Calculate how much volume is available (volume:limit ratio)
+        double volumeRatio = (double) dailyVolume / geLimit;
+        
+        // Scoring logic:
+        // 1. We want HIGH volume relative to limit (easier to trade)
+        // 2. We want LOW quantity relative to limit (won't hit limit issues)
+        
+        double volumeScore;
+        if (volumeRatio >= 100) {  // Volume is 100x+ the limit - excellent liquidity
+            volumeScore = 1.0;
+        } else if (volumeRatio >= 50) {  // Volume is 50x+ the limit - very good
+            volumeScore = 0.9;
+        } else if (volumeRatio >= 20) {  // Volume is 20x+ the limit - good
+            volumeScore = 0.8;
+        } else if (volumeRatio >= 10) {  // Volume is 10x+ the limit - decent
+            volumeScore = 0.7;
+        } else if (volumeRatio >= 5) {  // Volume is 5x+ the limit - okay
+            volumeScore = 0.6;
+        } else if (volumeRatio >= 2) {  // Volume is 2x+ the limit - marginal
+            volumeScore = 0.4;
+        } else {  // Volume is less than 2x the limit - poor liquidity
+            volumeScore = 0.2;
+        }
+        
+        // Apply penalty if we're trying to buy too much of the limit
+        if (limitUtilization > 0.8) {  // Trying to buy > 80% of limit
+            volumeScore *= 0.7;  // 30% penalty
+        } else if (limitUtilization > 0.5) {  // Trying to buy > 50% of limit
+            volumeScore *= 0.85;  // 15% penalty
+        }
+        
+        return volumeScore;
     }
     
     /**
@@ -327,6 +456,26 @@ public class RecommendationEngine {
         return recommendations.stream()
                 .filter(rec -> isAcceptableRisk(rec.getRiskLevel(), riskProfile))
                 .collect(Collectors.toList());
+    }
+    
+    /**
+     * Filter recommendations by minimum expected profit
+     */
+    private List<TradingRecommendation> filterByMinimumProfit(
+            List<TradingRecommendation> recommendations) {
+        
+        int minimumProfit = config.minimumExpectedProfit();
+        
+        log.debug("Filtering recommendations by minimum expected profit: {} GP", minimumProfit);
+        
+        List<TradingRecommendation> filtered = recommendations.stream()
+                .filter(rec -> rec.getExpectedProfitGP() >= minimumProfit)
+                .collect(Collectors.toList());
+        
+        log.debug("Filtered {} recommendations down to {} based on minimum profit", 
+                recommendations.size(), filtered.size());
+        
+        return filtered;
     }
     
     /**
@@ -366,6 +515,28 @@ public class RecommendationEngine {
         });
         
         return recommendations;
+    }
+    
+    /**
+     * Filter out recommendations for items with active GE offers
+     */
+    private List<TradingRecommendation> filterByActiveOffers(
+            List<TradingRecommendation> recommendations) {
+        
+        // Get cached active offer item IDs (thread-safe)
+        Set<Integer> activeOfferItemIds = offerTrackingService.getActiveOfferItemIds();
+        
+        // Filter out recommendations for items with active offers
+        List<TradingRecommendation> filtered = recommendations.stream()
+                .filter(rec -> !activeOfferItemIds.contains(rec.getItemId()))
+                .collect(Collectors.toList());
+        
+        int removedCount = recommendations.size() - filtered.size();
+        if (removedCount > 0) {
+            log.debug("Filtered out {} recommendations with active GE offers", removedCount);
+        }
+        
+        return filtered;
     }
     
     /**

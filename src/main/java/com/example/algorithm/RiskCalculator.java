@@ -47,26 +47,59 @@ public class RiskCalculator {
     
     /**
      * Calculate overall risk score (0-100, higher = riskier)
+     * Updated weights to prioritize liquidity and trading activity for quick flips
      */
     public double calculateRiskScore(ItemMarketData data, MarketMomentum momentum) {
         double risk = 0.0;
         
-        // Volatility (30% weight)
-        risk += evaluateVolatilityRisk(momentum.getVolatility()) * 0.30;
+        // Liquidity (35% weight) - INCREASED: Critical for quick flips
+        risk += evaluateLiquidityRisk(data.getLiquidity(), data.getVolume()) * 0.35;
         
-        // Liquidity (25% weight)
-        risk += evaluateLiquidityRisk(data.getLiquidity(), data.getVolume()) * 0.25;
+        // Volatility (25% weight) - DECREASED: Less critical if item is liquid
+        risk += evaluateVolatilityRisk(momentum.getVolatility()) * 0.25;
         
-        // Capital Requirement (20% weight)
-        risk += evaluateCapitalRisk(data.getLastBuyPrice()) * 0.20;
+        // Trading Recency (20% weight) - NEW: How recently traded
+        risk += evaluateRecencyRisk(data) * 0.20;
         
-        // Market Conditions (15% weight)
-        risk += evaluateMarketConditionRisk(momentum) * 0.15;
+        // Market Conditions (10% weight) - DECREASED: Less important for quick flips
+        risk += evaluateMarketConditionRisk(momentum) * 0.10;
         
-        // Competition (10% weight)
-        risk += evaluateCompetitionRisk(data.getCompetitorEstimate()) * 0.10;
+        // Capital Requirement (10% weight) - DECREASED: Less important than liquidity
+        risk += evaluateCapitalRisk(data.getLastBuyPrice()) * 0.10;
         
         return Math.min(risk, 100.0);
+    }
+    
+    /**
+     * Evaluate trading recency risk (0-100)
+     * Stale items = higher risk for quick flips
+     */
+    private double evaluateRecencyRisk(ItemMarketData data) {
+        long now = System.currentTimeMillis();
+        long lastBuyTime = data.getLastBuyTime() != null ? data.getLastBuyTime().toEpochMilli() : 0;
+        long lastSellTime = data.getLastSellTime() != null ? data.getLastSellTime().toEpochMilli() : 0;
+        long mostRecent = Math.max(lastBuyTime, lastSellTime);
+        
+        if (mostRecent == 0) {
+            return 100.0; // No recent trading data = very high risk
+        }
+        
+        long timeSinceLastTrade = now - mostRecent;
+        long minutes = timeSinceLastTrade / (1000 * 60);
+        
+        if (minutes < 5) {
+            return 5.0; // Very recently traded - excellent
+        } else if (minutes < 15) {
+            return 15.0; // Recently traded - good
+        } else if (minutes < 30) {
+            return 30.0; // Moderately recent - okay
+        } else if (minutes < 60) {
+            return 50.0; // Getting stale - medium risk
+        } else if (minutes < 120) {
+            return 70.0; // Stale - high risk
+        } else {
+            return 95.0; // Very stale - very high risk
+        }
     }
     
     /**
@@ -158,21 +191,6 @@ public class RiskCalculator {
         }
         
         return Math.min(risk, 100.0);
-    }
-    
-    /**
-     * Evaluate competition risk (0-100)
-     */
-    private double evaluateCompetitionRisk(int competitors) {
-        if (competitors > 100) {
-            return 100.0; // Very high competition
-        } else if (competitors > 50) {
-            return 60.0; // High competition
-        } else if (competitors > 20) {
-            return 30.0; // Medium competition
-        } else {
-            return 10.0; // Low competition
-        }
     }
     
     /**

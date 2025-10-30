@@ -60,6 +60,11 @@ public class RecommendedItemsDisplayTest {
             public int maxCapitalPerTrade() {
                 return 20; // 20% for tests
             }
+            
+            @Override
+            public int minimumExpectedProfit() {
+                return 10000; // Lower for tests to get more recommendations
+            }
         };
         
         tradingSignalService = new TradingSignalService(technicalAnalysisService, marketConditionAnalyzer, mockConfig);
@@ -78,11 +83,15 @@ public class RecommendedItemsDisplayTest {
         gePriceService.initialize(); // This fetches REAL data from API
         System.out.println("GE Price Service initialized successfully!");
         
+        // Create simple GEOfferTrackingService stub
+        GEOfferTrackingService offerTracking = new GEOfferTrackingService(null, null, null, mockConfig);
+        
         recommendationEngine = new RecommendationEngine(
                 tradingSignalService,
                 riskCalculator,
                 gePriceService,
-                mockConfig
+                mockConfig,
+                offerTracking
         );
         
         // Initialize UI component

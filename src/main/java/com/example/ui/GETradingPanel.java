@@ -44,6 +44,12 @@ public class GETradingPanel extends PluginPanel {
     // Main container
     private JPanel mainContainer;
     
+    // Auto-refresh timer
+    private JLabel countdownLabel;
+    private Timer countdownTimer;
+    private int secondsUntilRefresh = 300; // 5 minutes (matches API update interval)
+    private static final int REFRESH_INTERVAL_SECONDS = 300; // 5 minutes
+    
     @Inject
     public GETradingPanel(
             PositionManagerService positionManager,
@@ -123,10 +129,12 @@ public class GETradingPanel extends PluginPanel {
         header.setBackground(ColorScheme.PANEL_BACKGROUND);
         header.setBorder(new EmptyBorder(5, 10, 5, 10));
         
-        JLabel titleLabel = new JLabel("GE Trading Assistant");
-        titleLabel.setFont(new Font("Arial", Font.BOLD, 16));
-        titleLabel.setForeground(ColorScheme.TEXT_PRIMARY);
-        header.add(titleLabel, BorderLayout.WEST);
+        // Countdown timer label (replaces title)
+        countdownLabel = new JLabel(formatCountdown(secondsUntilRefresh));
+        countdownLabel.setFont(new Font("Arial", Font.BOLD, 14));
+        countdownLabel.setForeground(ColorScheme.TEXT_SECONDARY);
+        countdownLabel.setToolTipText("Time until auto-refresh");
+        header.add(countdownLabel, BorderLayout.WEST);
         
         JButton refreshButton = new JButton("Refresh");
         refreshButton.setFocusPainted(false);
@@ -134,10 +142,79 @@ public class GETradingPanel extends PluginPanel {
         refreshButton.setForeground(ColorScheme.TEXT_PRIMARY);
         refreshButton.setBorder(new EmptyBorder(4, 10, 4, 10));
         refreshButton.setFont(new Font("Arial", Font.PLAIN, 11));
-        refreshButton.addActionListener(e -> refresh());
+        refreshButton.addActionListener(e -> {
+            refresh();
+            resetCountdown(); // Reset countdown when manually refreshed
+        });
         header.add(refreshButton, BorderLayout.EAST);
         
+        // Start the countdown timer
+        startCountdownTimer();
+        
         return header;
+    }
+    
+    /**
+     * Start the countdown timer for auto-refresh
+     */
+    private void startCountdownTimer() {
+        if (countdownTimer != null) {
+            countdownTimer.stop();
+        }
+        
+        countdownTimer = new Timer(1000, e -> {
+            secondsUntilRefresh--;
+            
+            if (secondsUntilRefresh <= 0) {
+                // Auto-refresh
+                refresh();
+                resetCountdown();
+            } else {
+                // Update countdown display
+                updateCountdownLabel();
+            }
+        });
+        
+        countdownTimer.start();
+        log.debug("Countdown timer started");
+    }
+    
+    /**
+     * Reset the countdown timer
+     */
+    private void resetCountdown() {
+        secondsUntilRefresh = REFRESH_INTERVAL_SECONDS;
+        updateCountdownLabel();
+        log.debug("Countdown timer reset to {} seconds", REFRESH_INTERVAL_SECONDS);
+    }
+    
+    /**
+     * Update the countdown label display
+     */
+    private void updateCountdownLabel() {
+        if (countdownLabel != null) {
+            SwingUtilities.invokeLater(() -> {
+                countdownLabel.setText(formatCountdown(secondsUntilRefresh));
+                
+                // Change color based on time remaining
+                if (secondsUntilRefresh <= 10) {
+                    countdownLabel.setForeground(ColorScheme.CRITICAL); // Urgent (red)
+                } else if (secondsUntilRefresh <= 30) {
+                    countdownLabel.setForeground(ColorScheme.HIGH_ALERT); // Soon (orange)
+                } else {
+                    countdownLabel.setForeground(ColorScheme.TEXT_SECONDARY); // Normal
+                }
+            });
+        }
+    }
+    
+    /**
+     * Format seconds into MM:SS format
+     */
+    private String formatCountdown(int totalSeconds) {
+        int minutes = totalSeconds / 60;
+        int seconds = totalSeconds % 60;
+        return String.format("⟳ %d:%02d", minutes, seconds);
     }
     
     private void createSections() {

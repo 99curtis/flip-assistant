@@ -62,6 +62,14 @@ public class GEOfferHandler {
             return;
         }
         
+        // Update the offer tracking cache whenever offers change
+        // This ensures the active offer item IDs cache stays up to date
+        try {
+            offerTrackingService.getCurrentOffers();
+        } catch (Exception e) {
+            log.debug("Error updating offer tracking cache: {}", e.getMessage());
+        }
+        
         int itemId = offer.getItemId();
         GrandExchangeOfferState state = offer.getState();
         boolean isBuyOffer = (offer.getQuantitySold() > 0 && offer.getSpent() > 0);

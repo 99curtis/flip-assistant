@@ -1,6 +1,7 @@
 package com.example;
 
 import com.example.event.GameTickHandler;
+import com.example.event.GEOfferHandler;
 import com.example.event.PriceUpdateHandler;
 import com.example.service.*;
 import com.example.ui.GETradingPanel;
@@ -61,6 +62,9 @@ public class GETradingAssistantPlugin extends Plugin
 	@Inject
 	private PriceUpdateHandler priceUpdateHandler;
 	
+	@Inject
+	private GEOfferHandler geOfferHandler;
+	
 	// Services
 	@Inject
 	private PositionManagerService positionManager;
@@ -79,6 +83,12 @@ public class GETradingAssistantPlugin extends Plugin
 	
 	@Inject
 	private GEPriceService priceService;
+	
+	@Inject
+	private GEKeybindService keybindService;
+	
+	@Inject
+	private GEOfferTrackingService offerTrackingService;
 	
 	private NavigationButton navButton;
 	private String currentUsername;
@@ -131,7 +141,13 @@ public class GETradingAssistantPlugin extends Plugin
 		// Register event handlers
 		eventBus.register(gameTickHandler);
 		eventBus.register(priceUpdateHandler);
+		eventBus.register(geOfferHandler);
+		eventBus.register(keybindService);
 		log.info("Event handlers registered");
+		
+		// Start keybind service
+		keybindService.startUp();
+		log.info("Keybind service started");
 	}
 
 	@Override
@@ -151,6 +167,11 @@ public class GETradingAssistantPlugin extends Plugin
 		// Unregister event handlers
 		eventBus.unregister(gameTickHandler);
 		eventBus.unregister(priceUpdateHandler);
+		eventBus.unregister(geOfferHandler);
+		eventBus.unregister(keybindService);
+		
+		// Stop keybind service
+		keybindService.shutDown();
 		
 		// Save and cleanup storage
 		try {
@@ -189,6 +210,14 @@ public class GETradingAssistantPlugin extends Plugin
 			
 			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", 
 					"GE Trading Assistant is active! Check the sidebar panel.", null);
+			
+			// Update GE offers cache with any pre-existing offers
+			try {
+				offerTrackingService.getCurrentOffers();
+				log.info("Updated cache with pre-existing GE offers");
+			} catch (Exception e) {
+				log.error("Error updating GE offers cache", e);
+			}
 			
 			// Refresh panel when logged in
 			panel.refresh();

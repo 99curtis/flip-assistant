@@ -5,6 +5,7 @@ import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
+import net.runelite.client.config.Keybind;
 
 @ConfigGroup("getradingassistant")
 public interface GETradingAssistantConfig extends Config
@@ -37,6 +38,13 @@ public interface GETradingAssistantConfig extends Config
 	)
 	String quickFlipSection = "quickFlip";
 
+	@ConfigSection(
+		name = "GE Keybinds",
+		description = "Keybinds for auto-filling GE offer prices",
+		position = 4
+	)
+	String keybindSection = "keybinds";
+
 	// Trading Settings
 	@ConfigItem(
 		keyName = "minimumProfitPercent",
@@ -51,11 +59,23 @@ public interface GETradingAssistantConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "minimumExpectedProfit",
+		name = "Minimum Expected Profit (GP)",
+		description = "Minimum expected profit in GP to display recommendations (helps filter low-profit flips)",
+		section = tradingSection,
+		position = 2
+	)
+	default int minimumExpectedProfit()
+	{
+		return 100000;
+	}
+
+	@ConfigItem(
 		keyName = "minimumConfidence",
 		name = "Minimum Confidence",
 		description = "Minimum confidence score (0-100) for trading signals",
 		section = tradingSection,
-		position = 2
+		position = 3
 	)
 	default int minimumConfidence()
 	{
@@ -67,7 +87,7 @@ public interface GETradingAssistantConfig extends Config
 		name = "Auto-refresh Signals",
 		description = "Automatically refresh trading signals periodically",
 		section = tradingSection,
-		position = 3
+		position = 4
 	)
 	default boolean autoRefreshSignals()
 	{
@@ -241,6 +261,67 @@ public interface GETradingAssistantConfig extends Config
 		position = 4
 	)
 	default boolean autoRefreshOffers()
+	{
+		return true;
+	}
+
+	// GE Keybind Settings
+	@ConfigItem(
+		keyName = "fillBuyPriceKeybind",
+		name = "Fill Buy Price Keybind",
+		description = "Keybind to auto-fill buy price (instant sell price + offset)",
+		section = keybindSection,
+		position = 1
+	)
+	default Keybind fillBuyPriceKeybind()
+	{
+		return Keybind.NOT_SET;
+	}
+
+	@ConfigItem(
+		keyName = "fillSellPriceKeybind",
+		name = "Fill Sell Price Keybind",
+		description = "Keybind to auto-fill sell price (instant buy price - offset)",
+		section = keybindSection,
+		position = 2
+	)
+	default Keybind fillSellPriceKeybind()
+	{
+		return Keybind.NOT_SET;
+	}
+
+	@ConfigItem(
+		keyName = "buyPriceOffset",
+		name = "Buy Price Offset",
+		description = "Amount to add to instant sell price when auto-filling buy offers (can be negative)",
+		section = keybindSection,
+		position = 3
+	)
+	default int buyPriceOffset()
+	{
+		return 1;
+	}
+
+	@ConfigItem(
+		keyName = "sellPriceOffset",
+		name = "Sell Price Offset",
+		description = "Amount to subtract from instant buy price when auto-filling sell offers (can be negative)",
+		section = keybindSection,
+		position = 4
+	)
+	default int sellPriceOffset()
+	{
+		return 1;
+	}
+
+	@ConfigItem(
+		keyName = "enableKeybinds",
+		name = "Enable GE Keybinds",
+		description = "Enable keybinds for auto-filling GE offer prices",
+		section = keybindSection,
+		position = 5
+	)
+	default boolean enableKeybinds()
 	{
 		return true;
 	}

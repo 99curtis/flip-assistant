@@ -28,22 +28,26 @@ public class ConfidenceCalculator {
     
     /**
      * Calculate overall confidence score (0-100)
+     * Updated weights to prioritize trading activity and recency for quick flips
      */
     public double calculateConfidence(ItemMarketData data, MarketMomentum momentum) {
         double confidence = 0.0;
         double maxPoints = 100.0;
         
-        // Technical Indicators (40 points)
-        confidence += evaluateTechnicalIndicators(data);
+        // Volume & Recency (35 points) - INCREASED: Critical for quick flips
+        confidence += evaluateVolumeAndRecency(data, momentum);
         
-        // Momentum Analysis (25 points)
+        // Momentum Analysis (25 points) - MAINTAINED: Still important
         confidence += evaluateMomentum(momentum);
         
-        // Volume Confirmation (20 points)
-        confidence += evaluateVolume(data, momentum);
+        // Technical Indicators (20 points) - DECREASED: Less critical for quick flips
+        confidence += evaluateTechnicalIndicators(data);
         
-        // Price Action (15 points)
+        // Price Action (15 points) - MAINTAINED
         confidence += evaluatePriceAction(data, momentum);
+        
+        // Liquidity (5 points) - NEW: Bonus for high liquidity
+        confidence += evaluateLiquidity(data);
         
         // Apply deductions for risk factors
         confidence -= evaluateRiskDeductions(data, momentum);
@@ -53,33 +57,103 @@ public class ConfidenceCalculator {
     }
     
     /**
-     * Evaluate technical indicators (max 40 points)
+     * Evaluate volume patterns and trading recency (max 35 points)
+     * Higher score for recently traded items with strong volume
+     */
+    private double evaluateVolumeAndRecency(ItemMarketData data, MarketMomentum momentum) {
+        double points = 0.0;
+        
+        // Trading Recency (20 points)
+        long now = System.currentTimeMillis();
+        long lastBuyTime = data.getLastBuyTime() != null ? data.getLastBuyTime().toEpochMilli() : 0;
+        long lastSellTime = data.getLastSellTime() != null ? data.getLastSellTime().toEpochMilli() : 0;
+        long mostRecent = Math.max(lastBuyTime, lastSellTime);
+        
+        if (mostRecent > 0) {
+            long timeSinceLastTrade = now - mostRecent;
+            long minutes = timeSinceLastTrade / (1000 * 60);
+            
+            if (minutes < 5) {
+                points += 20; // Very recently traded - excellent
+            } else if (minutes < 15) {
+                points += 16; // Recently traded - very good
+            } else if (minutes < 30) {
+                points += 12; // Moderately recent - good
+            } else if (minutes < 60) {
+                points += 8; // Getting stale - okay
+            } else if (minutes < 120) {
+                points += 4; // Stale - marginal
+            }
+            // No points if > 2 hours
+        }
+        
+        // Volume Pattern (15 points)
+        if (momentum.getVolumePattern() == VolumePattern.INCREASING) {
+            points += 15; // Volume confirming trend - excellent
+        } else if (momentum.getVolumePattern() == VolumePattern.STABLE) {
+            points += 10; // Stable volume - good
+        } else if (momentum.getVolumePattern() == VolumePattern.DECREASING) {
+            points += 5; // Decreasing volume - marginal
+        }
+        
+        return points;
+    }
+    
+    /**
+     * Evaluate liquidity for quick execution (max 5 points)
+     */
+    private double evaluateLiquidity(ItemMarketData data) {
+        double points = 0.0;
+        
+        // High volume relative to GE limit = easier to trade
+        if (data.getVolume() > 0 && data.getGeLimit() > 0) {
+            double volumeRatio = (double) data.getVolume() / data.getGeLimit();
+            
+            if (volumeRatio >= 50) {
+                points += 5; // Extremely liquid
+            } else if (volumeRatio >= 20) {
+                points += 4; // Very liquid
+            } else if (volumeRatio >= 10) {
+                points += 3; // Liquid
+            } else if (volumeRatio >= 5) {
+                points += 2; // Moderately liquid
+            } else if (volumeRatio >= 2) {
+                points += 1; // Marginally liquid
+            }
+        }
+        
+        return points;
+    }
+    
+    /**
+     * Evaluate technical indicators (max 20 points)
+     * Reduced weight for quick flip focus
      */
     private double evaluateTechnicalIndicators(ItemMarketData data) {
         double points = 0.0;
         
         TechnicalIndicators indicators = technicalAnalysisService.calculateIndicators(data);
         
-        // RSI Analysis (10 points)
+        // RSI Analysis (6 points)
         double rsi = indicators.getRsi();
         if (rsi >= 30 && rsi <= 70) {
-            points += 10; // Not overbought/oversold
+            points += 6; // Not overbought/oversold
         }
         if (rsi >= 30 && rsi <= 50) {
-            points += 5; // Good range for buy signal
+            points += 3; // Good range for buy signal
         }
         
-        // MACD Crossover (15 points)
+        // MACD Crossover (8 points)
         if (indicators.getMacd() > indicators.getMacdSignal()) {
-            points += 15; // Bullish crossover
+            points += 8; // Bullish crossover
         }
         
-        // Price vs Moving Averages (10 points)
+        // Price vs Moving Averages (6 points)
         if (data.getLastBuyPrice() > indicators.getSma()) {
-            points += 5; // Price above SMA
+            points += 3; // Price above SMA
         }
         if (data.getLastBuyPrice() > indicators.getEma12()) {
-            points += 5; // Price above short-term EMA
+            points += 3; // Price above short-term EMA
         }
         
         return points;
@@ -114,31 +188,6 @@ public class ConfidenceCalculator {
     }
     
     /**
-     * Evaluate volume patterns (max 20 points)
-     */
-    private double evaluateVolume(ItemMarketData data, MarketMomentum momentum) {
-        double points = 0.0;
-        
-        // Volume Pattern (10 points)
-        if (momentum.getVolumePattern() == VolumePattern.INCREASING) {
-            points += 10; // Volume confirming trend
-        } else if (momentum.getVolumePattern() == VolumePattern.STABLE) {
-            points += 5; // Stable volume
-        }
-        
-        // Volume Spike (10 points)
-        if (data.getVolume() > 0) {
-            // Calculate if volume is above average
-            // For now, use a simplified check
-            if (momentum.getVolumePattern() == VolumePattern.INCREASING) {
-                points += 10;
-            }
-        }
-        
-        return points;
-    }
-    
-    /**
      * Evaluate price action patterns (max 15 points)
      */
     private double evaluatePriceAction(ItemMarketData data, MarketMomentum momentum) {
@@ -161,28 +210,48 @@ public class ConfidenceCalculator {
     
     /**
      * Calculate deductions for risk factors
+     * Recency is now critical - heavily penalize stale items
      */
     private double evaluateRiskDeductions(ItemMarketData data, MarketMomentum momentum) {
         double deductions = 0.0;
         
+        // Stale trading data - CRITICAL for quick flips
+        long now = System.currentTimeMillis();
+        long lastBuyTime = data.getLastBuyTime() != null ? data.getLastBuyTime().toEpochMilli() : 0;
+        long lastSellTime = data.getLastSellTime() != null ? data.getLastSellTime().toEpochMilli() : 0;
+        long mostRecent = Math.max(lastBuyTime, lastSellTime);
+        
+        if (mostRecent > 0) {
+            long timeSinceLastTrade = now - mostRecent;
+            long minutes = timeSinceLastTrade / (1000 * 60);
+            
+            if (minutes > 120) {
+                deductions += 25; // Very stale - major penalty
+            } else if (minutes > 60) {
+                deductions += 15; // Stale - significant penalty
+            }
+        } else {
+            deductions += 30; // No trading data - maximum penalty
+        }
+        
         // High volatility
         if (momentum.getVolatility() > 0.15) {
-            deductions += 10;
+            deductions += 8;
         }
         
         // Low liquidity
         if (data.getLiquidity() == null) {
-            deductions += 10;
+            deductions += 8;
         }
         
         // Conflicting indicators
         if (data.getShortTermTrend() != data.getMediumTermTrend()) {
-            deductions += 15;
+            deductions += 10;
         }
         
         // Reversal likely
         if (momentum.isReversalLikely()) {
-            deductions += 10;
+            deductions += 8;
         }
         
         return deductions;
